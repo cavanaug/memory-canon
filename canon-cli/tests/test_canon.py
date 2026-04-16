@@ -134,3 +134,73 @@ def test_format_memory_text():
     assert "[2026-04-15]" in text
     assert "preference/user" in text
     assert "Preferred language is Elixir" in text
+
+
+# ---------------------------------------------------------------------------
+# Task 4: Storage layer tests
+# ---------------------------------------------------------------------------
+
+
+def test_read_memories_empty(tmp_path):
+    mod = _load_canon_module()
+    memories = mod.read_memories(tmp_path / "nonexistent")
+    assert memories == []
+
+
+def test_write_and_read_memory(tmp_path):
+    mod = _load_canon_module()
+    project_dir = tmp_path / "testproject"
+    memory = {
+        "ts": "2026-04-15T10:00:00Z",
+        "type": "preference",
+        "scope": "user",
+        "content": "Preferred language is Elixir",
+    }
+    mod.write_memory(project_dir, memory)
+    memories = mod.read_memories(project_dir)
+    assert len(memories) == 1
+    assert memories[0]["content"] == "Preferred language is Elixir"
+
+
+def test_write_memory_creates_directory(tmp_path):
+    mod = _load_canon_module()
+    project_dir = tmp_path / "new" / "nested" / "project"
+    memory = {
+        "ts": "2026-04-15T10:00:00Z",
+        "type": "context",
+        "scope": "project",
+        "content": "test",
+    }
+    mod.write_memory(project_dir, memory)
+    assert project_dir.exists()
+
+
+def test_read_memories_skips_deletions(tmp_path):
+    mod = _load_canon_module()
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    (project_dir / "2026-04-15.logfmt").write_text(
+        'ts=2026-04-15T10:00:00Z type=context scope=project content="real"\n'
+    )
+    (project_dir / "deletions.logfmt").write_text(
+        'ts=2026-04-15T10:01:00Z action=deleted original_ts=x type=context scope=project content="deleted"\n'
+    )
+    memories = mod.read_memories(project_dir)
+    assert len(memories) == 1
+    assert memories[0]["content"] == "real"
+
+
+def test_log_deletion(tmp_path):
+    mod = _load_canon_module()
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    memory = {
+        "ts": "2026-04-15T10:00:00Z",
+        "type": "context",
+        "scope": "project",
+        "content": "test",
+    }
+    mod.log_deletion(project_dir, memory, "user requested")
+    deletions = (project_dir / "deletions.logfmt").read_text()
+    assert "action=deleted" in deletions
+    assert "user requested" in deletions

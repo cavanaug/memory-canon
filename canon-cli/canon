@@ -99,12 +99,71 @@ def format_line(memory: dict) -> str:
     return line
 
 
-def format_memory_text(memory: dict) -> str:
-    """Format a memory for human-readable display."""
-    date = memory["ts"][:10]
-    issue = f' ({memory["issue"]})' if memory.get("issue") else ""
-    tags = f' [{", ".join(memory["tags"])}]' if memory.get("tags") else ""
-    return f'[{date}] {memory["type"]}/{memory["scope"]}: {memory["content"]}{issue}{tags}'
+# ---------------------------------------------------------------------------
+# Storage layer
+# ---------------------------------------------------------------------------
+
+def _today_file(project_dir: Path) -> Path:
+    date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return project_dir / f"{date}.logfmt"
+
+
+def read_memories(project_dir: Path) -> list[dict]:
+    """Read all memories from a project directory, skipping deletions log."""
+    if not project_dir.exists():
+        return []
+    memories = []
+    for logfile in sorted(project_dir.glob("*.logfmt")):
+        if logfile.name == "deletions.logfmt":
+            continue
+        for line in logfile.read_text().splitlines():
+            m = parse_line(line)
+            if m:
+                memories.append(m)
+    return memories
+
+
+def write_memory(project_dir: Path, memory: dict) -> None:
+    """Append a memory to today's logfmt file in project_dir."""
+    project_dir.mkdir(parents=True, exist_ok=True)
+    today = _today_file(project_dir)
+    with open(today, "a") as f:
+        f.write(format_line(memory) + "\n")
+
+
+def log_deletion(project_dir: Path, memory: dict, reason: str) -> None:
+    """Append a deletion record to the audit log."""
+    project_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    content = memory["content"].replace('"', '\\"')
+    reason_escaped = reason.replace('"', '\\"')
+    line = (
+        f'ts={ts} action=deleted original_ts={memory["ts"]} '
+        f'type={memory["type"]} scope={memory["scope"]} '
+        f'content="{content}" reason="{reason_escaped}"'
+    )
+    if memory.get("issue"):
+        line += f' issue={memory["issue"]}'
+    if memory.get("tags"):
+        line += f' tags={",".join(memory["tags"])}'
+    deletions = project_dir / "deletions.logfmt"
+    with open(deletions, "a") as f:
+        f.write(line + "\n")
+
+
+def remove_memory(project_dir: Path, memory: dict) -> bool:
+    """Remove a specific memory (by ts) from its logfmt file. Returns True if removed."""
+    if not project_dir.exists():
+        return False
+    for logfile in project_dir.glob("*.logfmt"):
+        if logfile.name == "deletions.logfmt":
+            continue
+        lines = logfile.read_text().splitlines()
+        new_lines = [l for l in lines if not (parse_line(l) or {}).get("ts") == memory["ts"]]
+        if len(new_lines) != len(lines):
+            logfile.write_text("\n".join(new_lines) + ("\n" if new_lines else ""))
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
