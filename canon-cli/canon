@@ -150,12 +150,11 @@ def log_deletion(project_dir: Path, memory: dict, reason: str) -> None:
     """Append a deletion record to the audit log."""
     project_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    content = memory["content"].replace('"', '\\"')
     reason_escaped = reason.replace('"', '\\"')
     line = (
         f'ts={ts} action=deleted original_ts={memory["ts"]} '
         f'type={memory["type"]} scope={memory["scope"]} '
-        f'content="{content}" reason="{reason_escaped}"'
+        f'reason="{reason_escaped}"'
     )
     if memory.get("issue"):
         line += f' issue={memory["issue"]}'

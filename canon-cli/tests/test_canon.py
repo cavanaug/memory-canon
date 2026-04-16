@@ -439,3 +439,45 @@ def test_list_empty(tmp_path):
     code, out, err = run("list", "--project", "nonexistent", env=env)
     assert code == 0, err
     assert "No memories" in out
+
+
+# ---------------------------------------------------------------------------
+# Task 8: canon forget tests
+# ---------------------------------------------------------------------------
+
+
+def test_forget_removes_memory(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    code, out, err = run(
+        "forget",
+        "Preferred language",
+        "--project",
+        "testproject",
+        env=env,
+    )
+    assert code == 0, err
+    memories = list((mem_dir / "testproject").glob("*.logfmt"))
+    content = memories[0].read_text()
+    assert "Preferred language is Elixir" not in content
+
+
+def test_forget_logs_deletion(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    run("forget", "Preferred language", "--project", "testproject", env=env)
+    deletions = (mem_dir / "testproject" / "deletions.logfmt").read_text()
+    assert "action=deleted" in deletions
+
+
+def test_forget_no_match_exits_nonzero(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    code, out, err = run(
+        "forget", "nonexistent memory xyz", "--project", "testproject", env=env
+    )
+    assert code != 0
+
+
+def test_forget_multiple_matches_exits_nonzero(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    # Both memories share common words — search for something broad
+    code, out, err = run("forget", "scope", "--project", "testproject", env=env)
+    assert code != 0
