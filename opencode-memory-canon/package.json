@@ -1,0 +1,24 @@
+{
+  "name": "@cavanaug/opencode-memory-canon",
+  "version": "0.1.0",
+  "description": "OpenCode plugin for memory-canon — delegates to canon CLI",
+  "module": "index.ts",
+  "type": "module",
+  "files": [
+    "index.ts",
+    "src",
+    "commands"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cavanaug/memory-canon.git"
+  },
+  "devDependencies": {
+    "@opencode-ai/plugin": "^1.0.153",
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  }
+}
