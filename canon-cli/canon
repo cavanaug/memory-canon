@@ -167,6 +167,106 @@ def remove_memory(project_dir: Path, memory: dict) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# Project ID resolution
+# ---------------------------------------------------------------------------
+import uuid as _uuid_mod
+
+
+def _git_root_commit(cwd: Path) -> str | None:
+    """Return the root commit hash for the git repo containing cwd, or None."""
+    import subprocess
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(cwd), "rev-list", "--max-parents=0", "HEAD"],
+            capture_output=True, text=True, timeout=5
+        )
+        if result.returncode == 0:
+            return result.stdout.strip()
+    except Exception:
+        pass
+    return None
+
+
+def _find_file_upward(start: Path, filename: str, stop_at: Path) -> Path | None:
+    """Walk up from start looking for filename, stopping at stop_at (exclusive)."""
+    current = start.resolve()
+    stop = stop_at.resolve()
+    while True:
+        candidate = current / filename
+        if candidate.exists():
+            return candidate
+        if current == stop or current == current.parent:
+            return None
+        current = current.parent
+
+
+def _read_memory_canon_id(path: Path) -> str | None:
+    """Read id field from a .memory-canon file."""
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("id:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def _create_memory_canon(directory: Path) -> str:
+    """Create a .memory-canon file in directory with a new UUID. Returns the UUID."""
+    uid = str(_uuid_mod.uuid4())
+    (directory / ".memory-canon").write_text(f"id: {uid}\n")
+    return uid
+
+
+def resolve_project_id(cwd: Path | None = None) -> str:
+    """
+    Resolve a stable, agent-agnostic project ID for the given directory.
+
+    Resolution order:
+    1. Git root commit hash (walks up to $HOME, covers worktrees)
+    2. .memory-canon file id (walks up to $HOME)
+    3. Auto-create .memory-canon in cwd with a new UUID
+    """
+    cwd = (cwd or Path.cwd()).resolve()
+    home = Path(os.environ.get("HOME", str(Path.home()))).resolve()
+
+    # 1. Git root commit
+    git_id = _git_root_commit(cwd)
+    if git_id:
+        return git_id
+
+    # 2. .memory-canon file
+    canon_file = _find_file_upward(cwd, ".memory-canon", home)
+    if canon_file:
+        uid = _read_memory_canon_id(canon_file)
+        if uid:
+            return uid
+
+    # 3. Auto-create in cwd
+    return _create_memory_canon(cwd)
+
+
+def project_dir(memory_base: Path, project_id: str) -> Path:
+    """Return the storage directory for a given project ID."""
+    return memory_base / project_id
+
+
+def decode_project_path(project_id: str, memory_base: Path) -> str | None:
+    """
+    Best-effort decode of a project ID to a human-readable path.
+    Scans $HOME for .memory-canon files matching this ID.
+    Returns None if no mapping found.
+    """
+    home = Path.home()
+    try:
+        for mc_file in home.rglob(".memory-canon"):
+            uid = _read_memory_canon_id(mc_file)
+            if uid == project_id:
+                return str(mc_file.parent)
+    except Exception:
+        pass
+    return None
+
+
+# ---------------------------------------------------------------------------
 # CLI entry point (stubs for now)
 # ---------------------------------------------------------------------------
 

@@ -204,3 +204,91 @@ def test_log_deletion(tmp_path):
     deletions = (project_dir / "deletions.logfmt").read_text()
     assert "action=deleted" in deletions
     assert "user requested" in deletions
+
+
+# ---------------------------------------------------------------------------
+# Task 5: Project ID resolution tests
+# ---------------------------------------------------------------------------
+
+import uuid as _uuid
+
+
+def test_resolve_project_id_git(tmp_path, monkeypatch):
+    """Git repo returns root commit hash as project ID."""
+    mod = _load_canon_module()
+    import subprocess
+
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@test.com"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    (tmp_path / "README.md").write_text("hi")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True
+    )
+    monkeypatch.chdir(tmp_path)
+    pid = mod.resolve_project_id(tmp_path)
+    assert len(pid) == 40  # git SHA is 40 hex chars
+    assert all(c in "0123456789abcdef" for c in pid)
+
+
+def test_resolve_project_id_memory_canon_file(tmp_path, monkeypatch):
+    """Non-git dir with .memory-canon file returns its id."""
+    mod = _load_canon_module()
+    uid = str(_uuid.uuid4())
+    (tmp_path / ".memory-canon").write_text(f"id: {uid}\nname: myproject\n")
+    monkeypatch.chdir(tmp_path)
+    pid = mod.resolve_project_id(tmp_path)
+    assert pid == uid
+
+
+def test_resolve_project_id_auto_creates_file(tmp_path, monkeypatch):
+    """Non-git dir with no .memory-canon auto-creates one and returns UUID."""
+    mod = _load_canon_module()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path.parent))  # ensure tmp_path is under HOME
+    pid = mod.resolve_project_id(tmp_path)
+    assert (tmp_path / ".memory-canon").exists()
+    content = (tmp_path / ".memory-canon").read_text()
+    assert pid in content
+    _uuid.UUID(pid)  # raises if invalid
+
+
+def test_resolve_project_id_walks_up(tmp_path, monkeypatch):
+    """Finds .memory-canon in parent directory."""
+    mod = _load_canon_module()
+    uid = str(_uuid.uuid4())
+    (tmp_path / ".memory-canon").write_text(f"id: {uid}\n")
+    subdir = tmp_path / "a" / "b" / "c"
+    subdir.mkdir(parents=True)
+    monkeypatch.chdir(subdir)
+    monkeypatch.setenv("HOME", str(tmp_path.parent))
+    pid = mod.resolve_project_id(subdir)
+    assert pid == uid
+
+
+def test_resolve_project_id_stops_at_home(tmp_path, monkeypatch):
+    """Does not walk above $HOME."""
+    mod = _load_canon_module()
+    above_home = tmp_path
+    uid = str(_uuid.uuid4())
+    (above_home / ".memory-canon").write_text(f"id: {uid}\n")
+    home = tmp_path / "home"
+    cwd = home / "project"
+    cwd.mkdir(parents=True)
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("HOME", str(home))
+    pid = mod.resolve_project_id(cwd)
+    # should NOT find the .memory-canon above home — creates new one in cwd
+    assert pid != uid
+    assert (cwd / ".memory-canon").exists()
