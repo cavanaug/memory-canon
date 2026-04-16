@@ -45,6 +45,44 @@ const memory_remember = tool({
   },
 })
 
+const memory_recall = tool({
+  description: "Retrieve memories by scope, type, or search query",
+  args: {
+    scope: tool.schema.string().optional().describe("Filter by scope"),
+    type: tool.schema
+      .enum(["decision", "learning", "preference", "blocker", "context", "pattern"])
+      .optional()
+      .describe("Filter by type"),
+    query: tool.schema.string().optional().describe("Search terms (space-separated, matches any)"),
+  },
+  async execute(args, ctx) {
+    const cwd = ctx.directory
+    const typePart = args.type ? ["--type", args.type] : []
+    const scopePart = args.scope ? ["--scope", args.scope] : []
+
+    const output = await Bun.$`canon list --global ${typePart} ${scopePart} --format text`
+      .cwd(cwd)
+      .text()
+
+    if (!output.trim()) return "No memories found"
+    return output.trim()
+  },
+})
+
+const memory_list = tool({
+  description: "List all memories for the current project and global memories",
+  args: {},
+  async execute(_args, ctx) {
+    const cwd = ctx.directory
+    const output = await Bun.$`canon list --global --format text`
+      .cwd(cwd)
+      .text()
+
+    if (!output.trim()) return "No memories found"
+    return output.trim()
+  },
+})
+
 // ---------------------------------------------------------------------------
 // Plugin
 // ---------------------------------------------------------------------------
@@ -54,6 +92,8 @@ export const MemoryCanonPlugin: Plugin = async (_ctx) => {
   return {
     tool: {
       memory_remember,
+      memory_recall,
+      memory_list,
     },
   }
 }
