@@ -1,0 +1,14 @@
+{
+  "name": "@cavanaug/canon-cli",
+  "version": "0.1.0",
+  "description": "canon — simple agent memory CLI",
+  "bin": {
+    "canon": "./canon"
+  },
+  "files": ["canon"],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cavanaug/memory-canon.git"
+  }
+}

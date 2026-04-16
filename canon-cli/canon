@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+"""canon — agent memory CLI"""
+
+if __name__ == "__main__":
+    print("canon v0.1.0")

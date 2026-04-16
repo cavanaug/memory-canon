@@ -1,0 +1,4 @@
+ts=2026-04-15T10:00:00Z type=preference scope=user content="Preferred language is Elixir"
+ts=2026-04-15T10:01:00Z type=decision scope=project content="Using logfmt for storage"
+ts=2026-04-15T10:02:00Z type=blocker scope=project content="CI pipeline broken on main" issue=#42
+ts=2026-04-15T10:03:00Z type=learning scope=project content="Bun shell API is faster than child_process" tags=bun,performance
