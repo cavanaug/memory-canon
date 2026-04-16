@@ -481,3 +481,40 @@ def test_forget_multiple_matches_exits_nonzero(tmp_path):
     # Both memories share common words — search for something broad
     code, out, err = run("forget", "scope", "--project", "testproject", env=env)
     assert code != 0
+
+
+# ---------------------------------------------------------------------------
+# Task 9: canon projects tests
+# ---------------------------------------------------------------------------
+
+
+def test_projects_lists_all(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path, project="proj-one")
+    # Also create proj-two in same mem_dir
+    proj_two = mem_dir / "proj-two"
+    proj_two.mkdir(parents=True)
+    (proj_two / "2026-04-15.logfmt").write_text(
+        'ts=2026-04-15T10:00:00Z type=context scope=project content="proj two"\n'
+    )
+    code, out, err = run("projects", env=env)
+    assert code == 0, err
+    assert "proj-one" in out
+    assert "proj-two" in out
+
+
+def test_projects_shows_memory_count(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    code, out, err = run("projects", env=env)
+    assert code == 0, err
+    assert "2" in out  # 2 memories in testproject
+
+
+def test_projects_empty(tmp_path):
+    env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    config_dir = tmp_path / "config" / "memory-canon"
+    config_dir.mkdir(parents=True)
+    mem_dir = tmp_path / "memories"
+    (config_dir / "config.yml").write_text(f"memory_dir: {mem_dir}\n")
+    code, out, err = run("projects", env=env)
+    assert code == 0, err
+    assert "No projects" in out or out.strip() == "" or "0" in out
