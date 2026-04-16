@@ -66,9 +66,12 @@ def test_config_memory_dir_override(tmp_path):
 
 def _load_canon_module():
     """Load canon script as a module for unit testing internal functions."""
-    spec = importlib.util.spec_from_file_location("canon", CANON)
+    from importlib.machinery import SourceFileLoader
+
+    loader = SourceFileLoader("canon", str(CANON))
+    spec = importlib.util.spec_from_loader("canon", loader)
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    loader.exec_module(mod)
     return mod
 
 
