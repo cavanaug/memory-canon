@@ -1,5 +1,134 @@
 #!/usr/bin/env python3
 """canon — agent memory CLI"""
 
+import argparse
+import os
+import sys
+from pathlib import Path
+
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+
+DEFAULT_MEMORY_DIR = Path.home() / ".local" / "share" / "memory-canon"
+DEFAULT_LIMIT = 50
+
+
+def _config_path() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "memory-canon" / "config.yml"
+
+
+def _parse_simple_yaml(text: str) -> dict:
+    """Parse a minimal key: value YAML file (no nesting, no lists)."""
+    result = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if ":" in line:
+            key, _, value = line.partition(":")
+            result[key.strip()] = value.strip().strip('"').strip("'")
+    return result
+
+
+def load_config() -> dict:
+    path = _config_path()
+    defaults = {
+        "infer_cmd": None,
+        "memory_dir": str(DEFAULT_MEMORY_DIR),
+        "default_limit": str(DEFAULT_LIMIT),
+    }
+    if path.exists():
+        try:
+            parsed = _parse_simple_yaml(path.read_text())
+            defaults.update(parsed)
+        except Exception:
+            pass
+    return defaults
+
+
+# ---------------------------------------------------------------------------
+# logfmt utilities
+# ---------------------------------------------------------------------------
+import re
+from datetime import datetime, timezone
+
+
+def parse_line(line: str) -> dict | None:
+    """Parse a single logfmt line into a memory dict. Returns None if invalid."""
+    line = line.strip()
+    if not line:
+        return None
+    ts = re.search(r'ts=(\S+)', line)
+    typ = re.search(r'type=(\S+)', line)
+    scope = re.search(r'scope=(\S+)', line)
+    content = re.search(r'content="((?:[^"\\]|\\.)*)"', line)
+    if not (ts and typ and scope):
+        return None
+    memory = {
+        "ts": ts.group(1),
+        "type": typ.group(1),
+        "scope": scope.group(1),
+        "content": content.group(1).replace('\\"', '"') if content else "",
+    }
+    issue = re.search(r'issue=(\S+)', line)
+    if issue:
+        memory["issue"] = issue.group(1)
+    tags = re.search(r'tags=(\S+)', line)
+    if tags:
+        memory["tags"] = tags.group(1).split(",")
+    return memory
+
+
+def format_line(memory: dict) -> str:
+    """Serialize a memory dict to a logfmt line (no trailing newline)."""
+    content = memory["content"].replace('"', '\\"')
+    line = (
+        f'ts={memory["ts"]} '
+        f'type={memory["type"]} '
+        f'scope={memory["scope"]} '
+        f'content="{content}"'
+    )
+    if memory.get("issue"):
+        line += f' issue={memory["issue"]}'
+    if memory.get("tags"):
+        line += f' tags={",".join(memory["tags"])}'
+    return line
+
+
+def format_memory_text(memory: dict) -> str:
+    """Format a memory for human-readable display."""
+    date = memory["ts"][:10]
+    issue = f' ({memory["issue"]})' if memory.get("issue") else ""
+    tags = f' [{", ".join(memory["tags"])}]' if memory.get("tags") else ""
+    return f'[{date}] {memory["type"]}/{memory["scope"]}: {memory["content"]}{issue}{tags}'
+
+
+# ---------------------------------------------------------------------------
+# CLI entry point (stubs for now)
+# ---------------------------------------------------------------------------
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="canon",
+        description="canon — agent memory CLI",
+    )
+    parser.add_argument("--version", action="version", version="canon 0.1.0")
+    sub = parser.add_subparsers(dest="command")
+
+    sub.add_parser("remember", help="Store a memory")
+    sub.add_parser("list", help="List memories")
+    sub.add_parser("forget", help="Remove a memory")
+    sub.add_parser("projects", help="List all known projects")
+
+    args = parser.parse_args()
+    if args.command is None:
+        parser.print_help()
+        sys.exit(0)
+
+
 if __name__ == "__main__":
-    print("canon v0.1.0")
+    main()
