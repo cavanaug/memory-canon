@@ -83,6 +83,21 @@ def parse_line(line: str) -> dict | None:
     return memory
 
 
+def format_memory_text(memory: dict) -> str:
+    """Format a memory dict as a human-readable text line."""
+    date = memory["ts"][:10]
+    typ = memory["type"]
+    scope = memory["scope"]
+    content = memory["content"]
+    line = f"[{date}] {typ}/{scope}: {content}"
+    if memory.get("issue"):
+        line += f" ({memory['issue']})"
+    if memory.get("tags"):
+        tags = memory["tags"] if isinstance(memory["tags"], list) else memory["tags"].split(",")
+        line += f" [{','.join(tags)}]"
+    return line
+
+
 def format_line(memory: dict) -> str:
     """Serialize a memory dict to a logfmt line (no trailing newline)."""
     content = memory["content"].replace('"', '\\"')
@@ -270,23 +285,247 @@ def decode_project_path(project_id: str, memory_base: Path) -> str | None:
 # CLI entry point (stubs for now)
 # ---------------------------------------------------------------------------
 
-def main():
-    parser = argparse.ArgumentParser(
-        prog="canon",
-        description="canon — agent memory CLI",
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+def infer_classification(text: str, config: dict) -> tuple[str, str] | None:
+    """Call infer_cmd to classify a memory. Returns (type, scope) or None."""
+    infer_cmd = config.get("infer_cmd")
+    if not infer_cmd:
+        print("Error: infer_cmd not set in ~/.config/memory-canon/config.yml", file=sys.stderr)
+        return None
+    prompt = (
+        "Classify this memory note into one of these types: "
+        "decision, learning, preference, blocker, context, pattern.\n"
+        "Also classify the scope as either \"user\" (personal/workflow preference) "
+        "or \"project\" (project-specific).\n"
+        "Reply with only two words in this exact format: type=<type> scope=<scope>\n\n"
+        f'Memory: "{text}"'
     )
+    import subprocess
+    try:
+        result = subprocess.run(
+            infer_cmd.split() + [prompt],
+            capture_output=True, text=True, timeout=30
+        )
+        output = result.stdout.strip()
+        tm = re.search(r'type=(\w+)', output)
+        sm = re.search(r'scope=(\w+)', output)
+        if tm and sm:
+            return tm.group(1), sm.group(1)
+    except Exception as e:
+        print(f"Warning: infer failed ({e}), using defaults", file=sys.stderr)
+    return None
+
+
+def cmd_remember(args, config: dict) -> int:
+    mem_base = Path(config["memory_dir"]).expanduser()
+    pid = args.project or resolve_project_id()
+    proj_dir = project_dir(mem_base, pid)
+
+    memory_type = args.type or "context"
+    memory_scope = args.scope or "project"
+
+    if getattr(args, "infer", False):
+        inferred = infer_classification(args.text, config)
+        if inferred:
+            memory_type, memory_scope = inferred
+
+    ts = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    memory = {
+        "ts": ts,
+        "type": memory_type,
+        "scope": memory_scope,
+        "content": args.text,
+    }
+    if args.issue:
+        memory["issue"] = args.issue
+    if args.tags:
+        memory["tags"] = args.tags.split(",")
+
+    write_memory(proj_dir, memory)
+    print(f"Remembered: {memory_type}/{memory_scope} in project {pid}")
+    return 0
+
+
+def cmd_list(args, config: dict) -> int:
+    import json as _json
+    mem_base = Path(config["memory_dir"]).expanduser()
+    limit = int(config.get("default_limit", DEFAULT_LIMIT))
+
+    memories = []
+
+    if getattr(args, "all", False):
+        if mem_base.exists():
+            for subdir in sorted(mem_base.iterdir()):
+                if subdir.is_dir():
+                    for m in read_memories(subdir):
+                        m["_project"] = subdir.name
+                        memories.append(m)
+    else:
+        pid = getattr(args, "project", None) or resolve_project_id()
+        for m in read_memories(project_dir(mem_base, pid)):
+            m["_project"] = pid
+            memories.append(m)
+        if getattr(args, "global_", False):
+            for m in read_memories(project_dir(mem_base, "global")):
+                m["_project"] = "global"
+                memories.append(m)
+
+    # filter
+    if getattr(args, "type", None):
+        memories = [m for m in memories if m["type"] == args.type]
+    if getattr(args, "scope", None):
+        memories = [m for m in memories if m["scope"] == args.scope]
+
+    if not memories:
+        print("No memories found.")
+        return 0
+
+    memories.sort(key=lambda m: m["ts"])
+    total = len(memories)
+    memories = memories[-limit:]
+
+    fmt = getattr(args, "format", "text") or "text"
+    if fmt == "json":
+        print(_json.dumps(memories, indent=2))
+    else:
+        shown = len(memories)
+        if total > shown:
+            print(f"Found {total} memories (showing last {shown}):\n")
+        else:
+            print(f"Found {total} memories:\n")
+        for m in memories:
+            print(format_memory_text(m))
+    return 0
+
+
+def score_match(memory: dict, words: list[str]) -> int:
+    searchable = f'{memory["type"]} {memory["scope"]} {memory["content"]} {" ".join(memory.get("tags") or [])}'.lower()
+    score = 0
+    for word in words:
+        if word in searchable:
+            score += 1
+        if memory["scope"].lower() == word:
+            score += 2
+        if memory["type"].lower() == word:
+            score += 2
+    return score
+
+
+def cmd_forget(args, config: dict) -> int:
+    mem_base = Path(config["memory_dir"]).expanduser()
+    pid = args.project or resolve_project_id()
+    proj_dir = project_dir(mem_base, pid)
+
+    memories = read_memories(proj_dir)
+    if not memories:
+        print(f"No memories found for project {pid}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "type", None):
+        memories = [m for m in memories if m["type"] == args.type]
+    if getattr(args, "scope", None):
+        memories = [m for m in memories if m["scope"] == args.scope]
+
+    words = args.hint.lower().split()
+    scored = [(score_match(m, words), m) for m in memories]
+    scored = [(s, m) for s, m in scored if s > 0]
+    scored.sort(key=lambda x: -x[0])
+
+    if not scored:
+        print(f"No memories matched: {args.hint}", file=sys.stderr)
+        return 1
+
+    if len(scored) > 1:
+        print(f"Found {len(scored)} matching memories (be more specific or use --type/--scope):")
+        for _, m in scored:
+            print(f"  {format_memory_text(m)}")
+        return 1
+
+    _, target = scored[0]
+    remove_memory(proj_dir, target)
+    log_deletion(proj_dir, target, f"user requested: {args.hint}")
+    print(f"Forgotten: {format_memory_text(target)}")
+    return 0
+
+
+def cmd_projects(args, config: dict) -> int:
+    mem_base = Path(config["memory_dir"]).expanduser()
+    if not mem_base.exists():
+        print("No projects found.")
+        return 0
+
+    projects = sorted(d for d in mem_base.iterdir() if d.is_dir())
+    if not projects:
+        print("No projects found.")
+        return 0
+
+    for proj in projects:
+        memories = read_memories(proj)
+        count = len(memories)
+        decoded = decode_project_path(proj.name, mem_base)
+        decoded_path = Path(decoded) if decoded else None
+        stale = " [stale]" if decoded_path and not decoded_path.exists() else ""
+        path_display = f"  {decoded}" if decoded_path and decoded_path.exists() else ""
+        print(f"  {proj.name:<50} {count:>4} memories{path_display}{stale}")
+
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="canon", description="canon — agent memory CLI")
     parser.add_argument("--version", action="version", version="canon 0.1.0")
     sub = parser.add_subparsers(dest="command")
 
-    sub.add_parser("remember", help="Store a memory")
-    sub.add_parser("list", help="List memories")
-    sub.add_parser("forget", help="Remove a memory")
+    # remember
+    p_rem = sub.add_parser("remember", help="Store a memory")
+    p_rem.add_argument("text", help="Memory content")
+    p_rem.add_argument("--project", help="Project ID (default: cwd-derived)")
+    p_rem.add_argument("--type", choices=["decision","learning","preference","blocker","context","pattern"])
+    p_rem.add_argument("--scope", help="Scope (e.g. user, project, auth)")
+    p_rem.add_argument("--issue", help="Related issue reference (e.g. #42)")
+    p_rem.add_argument("--tags", help="Comma-separated tags")
+    p_rem.add_argument("--infer", action="store_true", help="Use LLM to infer type and scope")
+
+    # list
+    p_list = sub.add_parser("list", help="List memories")
+    p_list.add_argument("--project", help="Project ID (default: cwd-derived)")
+    p_list.add_argument("--global", dest="global_", action="store_true", help="Include global memories")
+    p_list.add_argument("--all", action="store_true", help="List memories across all projects")
+    p_list.add_argument("--type", choices=["decision","learning","preference","blocker","context","pattern"])
+    p_list.add_argument("--scope", help="Filter by scope")
+    p_list.add_argument("--format", choices=["text", "json"], default="text")
+
+    # forget
+    p_forget = sub.add_parser("forget", help="Remove a memory")
+    p_forget.add_argument("hint", help="Text to search for the memory to remove")
+    p_forget.add_argument("--project", help="Project ID (default: cwd-derived)")
+    p_forget.add_argument("--type", choices=["decision","learning","preference","blocker","context","pattern"])
+    p_forget.add_argument("--scope", help="Narrow search by scope")
+    p_forget.add_argument("--interactive", action="store_true", help="Interactively select from matches")
+
+    # projects
     sub.add_parser("projects", help="List all known projects")
 
     args = parser.parse_args()
-    if args.command is None:
+    config = load_config()
+
+    if args.command == "remember":
+        sys.exit(cmd_remember(args, config))
+    elif args.command == "list":
+        sys.exit(cmd_list(args, config))
+    elif args.command == "forget":
+        sys.exit(cmd_forget(args, config))
+    elif args.command == "projects":
+        sys.exit(cmd_projects(args, config))
+    elif args.command is None:
         parser.print_help()
         sys.exit(0)
+    else:
+        print(f"Command '{args.command}' not yet implemented", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

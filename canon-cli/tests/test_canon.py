@@ -292,3 +292,77 @@ def test_resolve_project_id_stops_at_home(tmp_path, monkeypatch):
     # should NOT find the .memory-canon above home — creates new one in cwd
     assert pid != uid
     assert (cwd / ".memory-canon").exists()
+
+
+# ---------------------------------------------------------------------------
+# Task 6: canon remember tests
+# ---------------------------------------------------------------------------
+
+
+def test_remember_basic(tmp_path):
+    env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    config_dir = tmp_path / "config" / "memory-canon"
+    config_dir.mkdir(parents=True)
+    mem_dir = tmp_path / "memories"
+    (config_dir / "config.yml").write_text(f"memory_dir: {mem_dir}\n")
+
+    code, out, err = run(
+        "remember",
+        "Preferred language is Elixir",
+        "--project",
+        "testproject",
+        "--type",
+        "preference",
+        "--scope",
+        "user",
+        env=env,
+    )
+    assert code == 0, err
+    files = list(mem_dir.glob("testproject/*.logfmt"))
+    assert len(files) == 1
+    content = files[0].read_text()
+    assert "Preferred language is Elixir" in content
+    assert "type=preference" in content
+    assert "scope=user" in content
+
+
+def test_remember_defaults_to_cwd_project(tmp_path):
+    env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    config_dir = tmp_path / "config" / "memory-canon"
+    config_dir.mkdir(parents=True)
+    mem_dir = tmp_path / "memories"
+    (config_dir / "config.yml").write_text(f"memory_dir: {mem_dir}\n")
+
+    code, out, err = run(
+        "remember", "test memory", "--type", "context", "--scope", "project", env=env
+    )
+    assert code == 0, err
+    assert any(mem_dir.iterdir())
+
+
+def test_remember_with_issue_and_tags(tmp_path):
+    env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    config_dir = tmp_path / "config" / "memory-canon"
+    config_dir.mkdir(parents=True)
+    mem_dir = tmp_path / "memories"
+    (config_dir / "config.yml").write_text(f"memory_dir: {mem_dir}\n")
+
+    code, out, err = run(
+        "remember",
+        "CI pipeline broken",
+        "--project",
+        "proj",
+        "--type",
+        "blocker",
+        "--scope",
+        "project",
+        "--issue",
+        "#42",
+        "--tags",
+        "ci,infra",
+        env=env,
+    )
+    assert code == 0, err
+    content = next((mem_dir / "proj").glob("*.logfmt")).read_text()
+    assert "issue=#42" in content
+    assert "tags=ci,infra" in content
