@@ -366,3 +366,76 @@ def test_remember_with_issue_and_tags(tmp_path):
     content = next((mem_dir / "proj").glob("*.logfmt")).read_text()
     assert "issue=#42" in content
     assert "tags=ci,infra" in content
+
+
+# ---------------------------------------------------------------------------
+# Task 7: canon list tests
+# ---------------------------------------------------------------------------
+
+
+def _setup_memories(tmp_path, project="testproject"):
+    """Helper: write sample memories and return (env, mem_dir)."""
+    config_dir = tmp_path / "config" / "memory-canon"
+    config_dir.mkdir(parents=True)
+    mem_dir = tmp_path / "memories"
+    (config_dir / "config.yml").write_text(f"memory_dir: {mem_dir}\n")
+    proj_dir = mem_dir / project
+    proj_dir.mkdir(parents=True)
+    (proj_dir / "2026-04-15.logfmt").write_text(
+        'ts=2026-04-15T10:00:00Z type=preference scope=user content="Preferred language is Elixir"\n'
+        'ts=2026-04-15T10:01:00Z type=decision scope=project content="Using logfmt for storage"\n'
+    )
+    env = {**os.environ, "XDG_CONFIG_HOME": str(tmp_path / "config")}
+    return env, mem_dir
+
+
+def test_list_project(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    code, out, err = run("list", "--project", "testproject", env=env)
+    assert code == 0, err
+    assert "Preferred language is Elixir" in out
+    assert "Using logfmt for storage" in out
+
+
+def test_list_format_json(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    code, out, err = run(
+        "list", "--project", "testproject", "--format", "json", env=env
+    )
+    assert code == 0, err
+    import json
+
+    data = json.loads(out)
+    assert isinstance(data, list)
+    assert len(data) == 2
+    assert data[0]["type"] == "preference"
+
+
+def test_list_global(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    global_dir = mem_dir / "global"
+    global_dir.mkdir()
+    (global_dir / "2026-04-15.logfmt").write_text(
+        'ts=2026-04-15T10:00:00Z type=preference scope=user content="Global pref"\n'
+    )
+    code, out, err = run("list", "--project", "testproject", "--global", env=env)
+    assert code == 0, err
+    assert "Global pref" in out
+    assert "Preferred language is Elixir" in out
+
+
+def test_list_filter_by_type(tmp_path):
+    env, mem_dir = _setup_memories(tmp_path)
+    code, out, err = run(
+        "list", "--project", "testproject", "--type", "preference", env=env
+    )
+    assert code == 0, err
+    assert "Preferred language is Elixir" in out
+    assert "Using logfmt for storage" not in out
+
+
+def test_list_empty(tmp_path):
+    env, _ = _setup_memories(tmp_path, project="other")
+    code, out, err = run("list", "--project", "nonexistent", env=env)
+    assert code == 0, err
+    assert "No memories" in out
